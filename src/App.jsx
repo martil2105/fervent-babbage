@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { Gauge, Dumbbell, CalendarDays, Settings as SettingsIcon, TrendingUp } from 'lucide-react';
 import { useWorkoutState, CURRENT_WORKOUT_KEY } from './hooks/useWorkoutState';
 import { useRestAlarm } from './hooks/useRestAlarm';
+import { useWakeLock } from './hooks/useWakeLock';
 import Dashboard from './components/Dashboard';
 import WorkoutActive from './components/WorkoutActive';
 import History from './components/History';
@@ -107,6 +108,10 @@ export default function App() {
     currentWorkout
   });
 
+  // Screen stays on during a workout (unless turned off in Settings), so the
+  // phone doesn't auto-lock between sets. Mounted here for the same reason.
+  useWakeLock(!!currentWorkout && workoutState.preferences?.keepScreenOn !== false);
+
   // Render the current active tab
   const renderTabContent = () => {
     switch (activeTab) {
@@ -125,6 +130,11 @@ export default function App() {
             removeActiveExercise={workoutState.removeActiveExercise}
             startEmptyWorkout={workoutState.startEmptyWorkout}
             createExercise={workoutState.createExercise}
+            ensureInLibrary={workoutState.ensureInLibrary}
+            saveWorkoutAsRoutine={workoutState.saveWorkoutAsRoutine}
+            renameRoutine={workoutState.renameRoutine}
+            setExerciseInRoutine={workoutState.setExerciseInRoutine}
+            moveExerciseInRoutine={workoutState.moveExerciseInRoutine}
             catalog={workoutState.catalog}
             onOpenExercise={setOpenExerciseId}
             routines={workoutState.routines}
@@ -179,6 +189,7 @@ export default function App() {
             moveExerciseInRoutine={workoutState.moveExerciseInRoutine}
             catalog={workoutState.catalog}
             ensureInLibrary={workoutState.ensureInLibrary}
+            createExercise={workoutState.createExercise}
             mergeExercises={workoutState.mergeExercises}
             onOpenExercise={setOpenExerciseId}
             chooseBackupFolder={workoutState.chooseBackupFolder}

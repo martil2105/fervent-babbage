@@ -1002,8 +1002,10 @@ export const useWorkoutState = () => {
 
     const target = routines.find((r) => r.id === routineId) || routines[0];
     if (target) {
-      await db.routines.update(target.id, {
-        exerciseIds: [...target.exerciseIds, id]
+      // Fresh read, like setExerciseInRoutine: `routines` can lag a write.
+      await db.transaction('rw', db.routines, async () => {
+        const saved = await db.routines.get(target.id);
+        if (saved) await db.routines.update(target.id, { exerciseIds: [...(saved.exerciseIds || []), id] });
       });
     }
   };
@@ -1035,15 +1037,40 @@ export const useWorkoutState = () => {
 
   // --- Routine management --------------------------------------------------
 
-  const addRoutine = async (name) => {
-    if (!name.trim()) return;
-    const maxOrder = routines.reduce((max, r) => Math.max(max, r.order ?? 0), -1);
-    await db.routines.add({
-      id: `routine-${Date.now()}`,
-      name: name.trim(),
-      exerciseIds: [],
-      order: maxOrder + 1
+  // Returns the new session's id, so the caller can open it for editing.
+  // `exerciseIds` lets a session be created already filled in (an empty
+  // workout saved as a session).
+  const addRoutine = async (name, exerciseIds = []) => {
+    const clean = name?.trim();
+    if (!clean) return null;
+    const id = `routine-${Date.now()}`;
+    await db.transaction('rw', db.routines, async () => {
+      const saved = await db.routines.toArray();
+      const maxOrder = saved.reduce((max, r) => Math.max(max, r.order ?? 0), -1);
+      await db.routines.add({
+        id,
+        name: clean,
+        exerciseIds: [...new Set(exerciseIds.filter(Boolean))],
+        order: maxOrder + 1
+      });
     });
+    return id;
+  };
+
+  // Keep a workout built from scratch as a session: its exercises, in today's
+  // order. The running workout is attached to the new session too, so it's
+  // logged under that name and counts as "last trained" for it.
+  const saveWorkoutAsRoutine = async (name) => {
+    const clean = name?.trim();
+    if (!currentWorkout || currentWorkout.routineId || !clean) return null;
+    const exerciseIds = currentWorkout.exercises.map((ex) => ex.exerciseId);
+    if (exerciseIds.length === 0) return null;
+    const id = await addRoutine(clean, exerciseIds);
+    if (!id) return null;
+    setCurrentWorkout((prev) => (
+      prev && !prev.routineId ? { ...prev, routineId: id, routineName: clean } : prev
+    ));
+    return id;
   };
 
   const renameRoutine = async (routineId, name) => {
@@ -1057,31 +1084,37 @@ export const useWorkoutState = () => {
 
   // Add/remove an exercise's membership in a routine without touching the
   // exercise itself — the library is shared, routines just reference it.
+  //
+  // Reads the routine from the database, not from `routines`: the session
+  // editor adds several exercises in a row, and the live query can lag a tap
+  // behind — building on that stale list silently dropped the earlier add.
   const setExerciseInRoutine = async (routineId, exerciseId, member) => {
-    const routine = routines.find((r) => r.id === routineId);
-    if (!routine) return;
-
-    const has = routine.exerciseIds.includes(exerciseId);
-    if (member === has) return;
-
-    await db.routines.update(routineId, {
-      exerciseIds: member
-        ? [...routine.exerciseIds, exerciseId]
-        : routine.exerciseIds.filter((id) => id !== exerciseId)
+    await db.transaction('rw', db.routines, async () => {
+      const routine = await db.routines.get(routineId);
+      if (!routine) return;
+      const ids = routine.exerciseIds || [];
+      const has = ids.includes(exerciseId);
+      if (member === has) return;
+      await db.routines.update(routineId, {
+        exerciseIds: member ? [...ids, exerciseId] : ids.filter((id) => id !== exerciseId)
+      });
     });
   };
 
-  // Move an exercise within a saved session (Settings → Sessions → Order).
+  // Move an exercise within a saved session (Settings → Sessions → Edit).
+  // Same fresh read as above, so quick repeated taps don't undo each other.
   const moveExerciseInRoutine = async (routineId, exerciseId, delta) => {
-    const routine = routines.find((r) => r.id === routineId);
-    if (!routine) return;
-    const ids = [...routine.exerciseIds];
-    const from = ids.indexOf(exerciseId);
-    const to = from + delta;
-    if (from === -1 || to < 0 || to >= ids.length) return;
-    ids.splice(from, 1);
-    ids.splice(to, 0, exerciseId);
-    await db.routines.update(routineId, { exerciseIds: ids });
+    await db.transaction('rw', db.routines, async () => {
+      const routine = await db.routines.get(routineId);
+      if (!routine) return;
+      const ids = [...(routine.exerciseIds || [])];
+      const from = ids.indexOf(exerciseId);
+      const to = from + delta;
+      if (from === -1 || to < 0 || to >= ids.length) return;
+      ids.splice(from, 1);
+      ids.splice(to, 0, exerciseId);
+      await db.routines.update(routineId, { exerciseIds: ids });
+    });
   };
 
   // Merge exercises that are the same lift under different names into
@@ -1284,6 +1317,7 @@ export const useWorkoutState = () => {
     updateExerciseInConfig,
     deleteExerciseFromConfig,
     addRoutine,
+    saveWorkoutAsRoutine,
     renameRoutine,
     deleteRoutine,
     setExerciseInRoutine,

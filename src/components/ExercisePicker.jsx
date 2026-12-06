@@ -29,6 +29,9 @@ export default function ExercisePicker({
   excludeIds = [],
   hideIds = [],
   allowCreate = true,
+  // A text button ("Done") in place of the ✕, for when the picker stays open
+  // and adds several in a row (editing a saved session).
+  closeLabel = null,
   onPick,
   onCreate,
   onClose
@@ -95,6 +98,10 @@ export default function ExercisePicker({
     setBusy(true);
     try {
       await onCreate?.({ ...draft, name });
+      // Back to the list, ready for the next one — matters when the picker
+      // stays open; when the parent closes it instead this is harmless.
+      setDraft(null);
+      setQuery('');
     } finally {
       setBusy(false);
     }
@@ -145,9 +152,15 @@ export default function ExercisePicker({
       <div className="sheet" role="dialog" aria-modal="true" aria-label={title}>
         <div className="sheet-header">
           <h2 className="sheet-title">{draft ? 'New exercise' : title}</h2>
-          <button type="button" className="sheet-close" onClick={onClose} aria-label="Close">
-            <X size={18} />
-          </button>
+          {closeLabel ? (
+            <button type="button" className="btn btn-primary btn-sm" onClick={onClose}>
+              {closeLabel}
+            </button>
+          ) : (
+            <button type="button" className="sheet-close" onClick={onClose} aria-label="Close">
+              <X size={18} />
+            </button>
+          )}
         </div>
 
         <div className="sheet-body">

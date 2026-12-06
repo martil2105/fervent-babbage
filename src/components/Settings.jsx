@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
-import { Plus, Trash2, Edit2, Check, X, FileDown, FileUp, Trash, ShieldCheck, ShieldAlert, HardDrive, AlertTriangle, ArrowUpDown, GitMerge, CloudUpload, CloudAlert } from 'lucide-react';
+import { Plus, Trash2, Edit2, Check, X, FileDown, FileUp, Trash, ShieldCheck, ShieldAlert, HardDrive, AlertTriangle, GitMerge, CloudUpload, CloudAlert } from 'lucide-react';
 import ConfirmDialog from './ConfirmDialog';
-import ReorderSheet from './ReorderSheet';
+import SessionEditor from './SessionEditor';
 import ChartedExercisesSheet from './ChartedExercisesSheet';
 import { findMatchingExercise, findDuplicateExerciseGroups } from '../utils/exerciseLibrary';
 import {
@@ -22,6 +22,7 @@ import {
   requestNotificationPermission
 } from '../utils/restNotification';
 import { getStorageEstimate, formatBytes } from '../utils/storagePersistence';
+import { wakeLockSupported } from '../utils/wakeLock';
 
 // "Leg Press", "Leg Press and Leg Curl", "A, B and C", "A, B, C and 2 more"
 const listNames = (names, max = 3) => {
@@ -63,6 +64,7 @@ export default function Settings({
   restoreFromGithub,
   catalog = [],
   ensureInLibrary,
+  createExercise,
   mergeExercises,
   moveExerciseInRoutine,
   onOpenExercise
@@ -93,12 +95,11 @@ export default function Settings({
   const [newStartingWeight, setNewStartingWeight] = useState('');
   const [showAddNew, setShowAddNew] = useState(false);
 
-  // Routine management
-  const [reorderRoutineId, setReorderRoutineId] = useState(null);
+  // Routine management. The session being edited, by id: a brand-new one
+  // opens straight on the exercise picker, since it has nothing in it yet.
+  const [editingRoutine, setEditingRoutine] = useState(null); // { id, startPicking }
   const [pendingMerge, setPendingMerge] = useState(null); // a duplicate group
   const [merging, setMerging] = useState(false);
-  const [renamingRoutineId, setRenamingRoutineId] = useState(null);
-  const [routineDraftName, setRoutineDraftName] = useState('');
   const [newRoutineName, setNewRoutineName] = useState('');
   const [choosingFolder, setChoosingFolder] = useState(false);
 
@@ -113,6 +114,10 @@ export default function Settings({
   // Permission is read once into state: Notification.permission is a live
   // browser value, and reading it during render would be impure.
   const [notifyPermission, setNotifyPermission] = useState(() => notificationPermission());
+  // The switch shows the new value at once; the saved preference arrives a
+  // beat later through the live query, and a controlled checkbox would snap
+  // back in between.
+  const [keepScreenOnDraft, setKeepScreenOnDraft] = useState(null);
 
   // Which routine(s) each exercise belongs to, for the library list.
   const routinesByExerciseId = {};
@@ -336,8 +341,17 @@ export default function Settings({
     }
   };
 
-  const reorderRoutine = routines.find((r) => r.id === reorderRoutineId);
+  // Undefined for a moment after creating one, until the live query catches
+  // up — the editor simply opens a beat later.
+  const editedRoutine = editingRoutine ? routines.find((r) => r.id === editingRoutine.id) : null;
   const catalogById = new Map(catalog.map((e) => [e.id, e]));
+
+  const handleAddRoutine = async (e) => {
+    e.preventDefault();
+    const id = await addRoutine(newRoutineName);
+    setNewRoutineName('');
+    if (id) setEditingRoutine({ id, startPicking: true });
+  };
 
   const importSummary = pendingImport?.summary;
   const currentSpan = summarizeSessions(history);
@@ -465,7 +479,33 @@ export default function Settings({
             </div>
           </div>
 
-          {/* Rest timer notifications */}
+          {/* Keep the screen on during a workout (on unless turned off) */}
+          {wakeLockSupported() && (
+            <label className="settings-row has-rule switch-row" htmlFor="pref-keep-screen-on">
+              <span className="settings-row-main">
+                <span className="settings-row-title">Keep screen on</span>
+                <span className="settings-row-sub">
+                  During a workout the phone won&apos;t lock between sets. It locks
+                  normally again once you finish.
+                </span>
+              </span>
+              <input
+                id="pref-keep-screen-on"
+                type="checkbox"
+                switch=""
+                className="switch-input"
+                checked={keepScreenOnDraft ?? preferences?.keepScreenOn !== false}
+                onChange={async (e) => {
+                  const on = e.target.checked;
+                  setKeepScreenOnDraft(on);
+                  await updatePreference('keepScreenOn', on);
+                  setKeepScreenOnDraft(null);
+                }}
+              />
+            </label>
+          )}
+
+                    {/* Rest timer notifications */}
           {notificationsSupported() && (
             <div className="settings-row has-rule">
               <div className="settings-row-main">
@@ -518,110 +558,61 @@ export default function Settings({
         <h2 className="section-label">Sessions</h2>
         <div className="card">
           <p className="card-sub">
-            Each session is a workout you can start. An exercise appears only in
-            the sessions it&apos;s added to.
+            Each session is a workout you can start. Tap one to add, remove or
+            reorder its exercises.
           </p>
 
           <div className="settings-list">
             {routines.map((routine) => {
-              const isRenaming = renamingRoutineId === routine.id;
-              const count = routine.exerciseIds?.length || 0;
-
+              const ids = routine.exerciseIds || [];
+              const names = ids.map((id) => catalogById.get(id)?.name).filter(Boolean);
               return (
                 <div key={routine.id} className="settings-row">
-                  {isRenaming ? (
-                    <form
-                      className="inline-form"
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        renameRoutine(routine.id, routineDraftName);
-                        setRenamingRoutineId(null);
-                      }}
-                    >
-                      <input
-                        className="form-input"
-                        value={routineDraftName}
-                        onChange={(e) => setRoutineDraftName(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Escape') setRenamingRoutineId(null);
-                        }}
-                        aria-label="Session name"
-                        enterKeyHint="done"
-                        autoFocus
-                      />
-                      <button type="submit" className="icon-btn" aria-label="Save name">
-                        <Check size={16} />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn is-quiet"
-                        onClick={() => setRenamingRoutineId(null)}
-                        aria-label="Cancel rename"
-                      >
-                        <X size={16} />
-                      </button>
-                    </form>
-                  ) : (
-                    <>
-                      <div className="settings-row-main">
-                        <span className="settings-row-title">{routine.name}</span>
-                        <span className="settings-row-sub">
-                          {count} exercise{count === 1 ? '' : 's'}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        className="icon-btn is-quiet"
-                        onClick={() => setReorderRoutineId(routine.id)}
-                        disabled={count === 0}
-                        aria-label={`Change the order of ${routine.name}`}
-                        title="Exercise order"
-                      >
-                        <ArrowUpDown size={16} />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn is-quiet"
-                        onClick={() => {
-                          setRenamingRoutineId(routine.id);
-                          setRoutineDraftName(routine.name);
-                        }}
-                        aria-label={`Rename ${routine.name}`}
-                      >
-                        <Edit2 size={15} />
-                      </button>
-                      {/* Deleting the last session would leave nothing to start */}
-                      <button
-                        type="button"
-                        className="icon-btn is-quiet is-danger"
-                        disabled={routines.length <= 1}
-                        title={routines.length <= 1 ? 'Keep at least one session' : undefined}
-                        onClick={() => setPendingDelete({ kind: 'routine', id: routine.id, name: routine.name, count })}
-                        aria-label={`Delete ${routine.name}`}
-                      >
-                        <Trash2 size={15} />
-                      </button>
-                    </>
-                  )}
+                  <button
+                    type="button"
+                    className="link-btn settings-row-main"
+                    onClick={() => setEditingRoutine({ id: routine.id, startPicking: false })}
+                  >
+                    <span className="settings-row-title">{routine.name}</span>
+                    <span className={`settings-row-sub${ids.length === 0 ? ' is-ember' : ''}`}>
+                      {ids.length === 0
+                        ? 'No exercises yet. Tap to add some.'
+                        : `${ids.length} exercise${ids.length === 1 ? '' : 's'}: ${listNames(names)}`}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn is-quiet"
+                    onClick={() => setEditingRoutine({ id: routine.id, startPicking: false })}
+                    aria-label={`Edit ${routine.name}`}
+                    title="Edit session"
+                  >
+                    <Edit2 size={15} />
+                  </button>
+                  {/* Deleting the last session would leave nothing to start */}
+                  <button
+                    type="button"
+                    className="icon-btn is-quiet is-danger"
+                    disabled={routines.length <= 1}
+                    title={routines.length <= 1 ? 'Keep at least one session' : undefined}
+                    onClick={() => setPendingDelete({ kind: 'routine', id: routine.id, name: routine.name, count: ids.length })}
+                    aria-label={`Delete ${routine.name}`}
+                  >
+                    <Trash2 size={15} />
+                  </button>
                 </div>
               );
             })}
           </div>
 
-          <form
-            className="inline-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              addRoutine(newRoutineName);
-              setNewRoutineName('');
-            }}
-          >
+          <form className="inline-form" onSubmit={handleAddRoutine}>
             <input
               className="form-input"
               placeholder="New session, e.g. Pull"
               value={newRoutineName}
               onChange={(e) => setNewRoutineName(e.target.value)}
               aria-label="New session name"
+              enterKeyHint="done"
             />
             <button className="btn btn-secondary" type="submit" disabled={!newRoutineName.trim()}>
               <Plus size={15} /> Add
@@ -1448,19 +1439,20 @@ export default function Settings({
         />
       )}
 
-      {reorderRoutine && (
-        <ReorderSheet
-          title={`${reorderRoutine.name} order`}
-          subtitle="The order this session starts in. You can still reorder inside a workout — that only changes that workout."
-          items={(reorderRoutine.exerciseIds || []).map((id) => ({
-            id,
-            name: catalogById.get(id)?.name || 'Unknown exercise',
-            meta: catalogById.get(id)?.muscleGroup
-          }))}
-          onMove={(id, delta) => moveExerciseInRoutine?.(reorderRoutine.id, id, delta)}
-          onRemove={(id) => setExerciseInRoutine(reorderRoutine.id, id, false)}
-          removeLabel="Remove from session"
-          onClose={() => setReorderRoutineId(null)}
+      {editedRoutine && (
+        <SessionEditor
+          key={editedRoutine.id}
+          routine={editedRoutine}
+          catalog={catalog}
+          routines={routines}
+          history={history}
+          startPicking={editingRoutine.startPicking}
+          renameRoutine={renameRoutine}
+          setExerciseInRoutine={setExerciseInRoutine}
+          moveExerciseInRoutine={moveExerciseInRoutine}
+          ensureInLibrary={ensureInLibrary}
+          createExercise={createExercise}
+          onClose={() => setEditingRoutine(null)}
         />
       )}
 

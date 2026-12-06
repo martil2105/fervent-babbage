@@ -11,6 +11,29 @@
 * {
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
+  /* Taps act at once: no double-tap-to-zoom on iPhone, so hammering a +/−
+     never zooms the page. Scrolling and swiping are unaffected. */
+  touch-action: manipulation;
+}
+
+/* Controls don't select their text or pop the iOS callout when pressed
+   quickly or held. Inputs and ordinary text stay selectable. */
+button,
+label,
+[role="button"],
+.nav-tab {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* Explicit, because older iOS Safari let user-select: none on an ancestor
+   make a text field impossible to type in. */
+input,
+textarea,
+select {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 html, body {
@@ -27,6 +50,9 @@ html, body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+  /* Keep iOS from re-inflating text sizes on its own */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   display: flex;
   justify-content: center;
   align-items: flex-start;
@@ -1327,7 +1353,8 @@ select.form-input {
   padding-left: 2px; /* optical centre of the triangle */
 }
 
-.pick-row:disabled .start-dot {
+.pick-row:disabled .start-dot,
+.start-dot.is-quiet {
   background-color: var(--surface-2);
   color: var(--ink-3);
 }
@@ -2810,6 +2837,29 @@ select.form-input {
   color: var(--ink-2);
 }
 
+.settings-row-sub.is-ember {
+  color: var(--ember-text);
+}
+
+/* A whole session row opens its editor */
+.switch-row {
+  cursor: pointer;
+}
+
+/* A native iOS switch (Safari 17.4+, the switch attribute), a checkbox
+   elsewhere */
+.switch-input {
+  flex-shrink: 0;
+  margin: 2px 0 0;
+  accent-color: var(--action);
+  cursor: pointer;
+}
+
+button.settings-row-main {
+  cursor: pointer;
+  padding: 2px 0;
+}
+
 .settings-row-sub strong {
   color: var(--ink);
   font-weight: 600;
@@ -3167,4 +3217,9 @@ select.form-input {
     animation-duration: 0.001ms !important;
     transition-duration: 0.001ms !important;
   }
+}
+
+/* The add (+) dot on an empty session: no optical nudge, that's for ▶ */
+.start-dot.is-quiet {
+  padding-left: 0;
 }

@@ -18,6 +18,15 @@
     <meta name="apple-mobile-web-app-title" content="HypLog" />
     <!-- iOS ignores SVG touch icons; it needs a PNG (180x180, opaque). -->
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <!-- Launch screen while the Home Screen app opens, in each theme. iOS needs
+         one per exact screen size: this pair is iPhone 18 Pro (also 16 Pro and
+         17 Pro), 402x874 pt at 3x. iOS keeps a copy from when the app was added
+         to the Home Screen, so a change shows only after removing and re-adding
+         it. Same canvas colours as the theme-color tags above. -->
+    <link rel="apple-touch-startup-image" href="/splash-1206x2622-light.png"
+          media="screen and (device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: light)" />
+    <link rel="apple-touch-startup-image" href="/splash-1206x2622-dark.png"
+          media="screen and (device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: dark)" />
   </head>
   <body>
     <div id="root"></div>

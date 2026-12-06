@@ -1,11 +1,12 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Play, Check, Trash2, Plus, Minus, TrendingUp, Trophy, ArrowUpDown, ChevronDown, ChevronUp } from 'lucide-react';
+import { Play, Check, Trash2, Plus, Minus, TrendingUp, Trophy, ArrowUpDown, ChevronDown, ChevronUp, BookmarkPlus, X } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import AccretionStrip from './AccretionStrip';
 import ConfirmDialog from './ConfirmDialog';
 import WeightInput from './WeightInput';
 import ExercisePicker from './ExercisePicker';
 import ReorderSheet from './ReorderSheet';
+import SessionEditor from './SessionEditor';
 import {
   getProgressionSuggestion,
   getLastSessionSets,
@@ -136,6 +137,11 @@ export default function WorkoutActive({
   removeActiveExercise,
   startEmptyWorkout,
   createExercise,
+  ensureInLibrary,
+  saveWorkoutAsRoutine,
+  renameRoutine,
+  setExerciseInRoutine,
+  moveExerciseInRoutine,
   catalog = [],
   onOpenExercise,
   routines = [],
@@ -157,6 +163,12 @@ export default function WorkoutActive({
   const [finishPrompt, setFinishPrompt] = useState(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(null);
+  // An empty session tapped on the start screen opens its editor
+  const [editingRoutineId, setEditingRoutineId] = useState(null);
+  // "Save as session" for a workout built from scratch: the name being typed
+  // (null while the form is closed), and the name it was saved under.
+  const [sessionName, setSessionName] = useState(null);
+  const [savedAs, setSavedAs] = useState(null);
 
   // Stable clock read for the start screen — react-compiler rejects
   // Date.now() during render.
@@ -196,6 +208,8 @@ export default function WorkoutActive({
     return map;
   }, [history, workoutExercises, workoutStart]);
 
+  const editingRoutine = editingRoutineId ? routines.find((r) => r.id === editingRoutineId) : null;
+
   if (!currentWorkout) {
     return (
       <div className="tab-content">
@@ -216,23 +230,26 @@ export default function WorkoutActive({
                   : `${daysSince} days ago`;
 
               return (
+                // A session with nothing in it can't start — tapping it opens
+                // the editor instead, so it never reads as a dead row.
                 <button
                   key={routine.id}
                   type="button"
                   className="pick-row routine-row"
-                  onClick={() => startWorkout(routine.id)}
-                  disabled={count === 0}
-                  aria-label={`Start ${routine.name}: ${count === 0 ? 'no exercises yet' : `${count} exercise${count === 1 ? '' : 's'}`}, ${lastLabel.toLowerCase()}`}
+                  onClick={() => (count === 0 ? setEditingRoutineId(routine.id) : startWorkout(routine.id))}
+                  aria-label={count === 0
+                    ? `${routine.name}: no exercises yet. Add some`
+                    : `Start ${routine.name}: ${count} exercise${count === 1 ? '' : 's'}, ${lastLabel.toLowerCase()}`}
                 >
                   <span className="pick-row-main">
                     <span className="pick-row-name">{routine.name}</span>
                     <span className="pick-row-meta">
-                      {count === 0 ? 'No exercises yet' : `${count} exercise${count === 1 ? '' : 's'}`}
+                      {count === 0 ? 'No exercises yet. Tap to add some' : `${count} exercise${count === 1 ? '' : 's'}`}
                     </span>
                   </span>
-                  <span className="pick-row-aside">{lastLabel}</span>
-                  <span className="start-dot" aria-hidden="true">
-                    <Play size={13} fill="currentColor" />
+                  {count > 0 && <span className="pick-row-aside">{lastLabel}</span>}
+                  <span className={`start-dot${count === 0 ? ' is-quiet' : ''}`} aria-hidden="true">
+                    {count === 0 ? <Plus size={15} strokeWidth={2.5} /> : <Play size={13} fill="currentColor" />}
                   </span>
                 </button>
               );
@@ -250,8 +267,28 @@ export default function WorkoutActive({
           <button type="button" className="btn btn-dashed btn-block" onClick={startEmptyWorkout}>
             <Plus size={16} /> Empty workout
           </button>
-          <p className="text-xs text-center">Start with nothing and add exercises as you go.</p>
+          <p className="text-xs text-center">
+            Start with nothing and add exercises as you go. You can save it as a
+            session at the end.
+          </p>
         </div>
+
+        {editingRoutine && (
+          <SessionEditor
+            key={editingRoutine.id}
+            routine={editingRoutine}
+            catalog={catalog}
+            routines={routines}
+            history={history}
+            startPicking
+            renameRoutine={renameRoutine}
+            setExerciseInRoutine={setExerciseInRoutine}
+            moveExerciseInRoutine={moveExerciseInRoutine}
+            ensureInLibrary={ensureInLibrary}
+            createExercise={createExercise}
+            onClose={() => setEditingRoutineId(null)}
+          />
+        )}
       </div>
     );
   }
@@ -320,6 +357,17 @@ export default function WorkoutActive({
     await addExerciseToActive(entry);
     setShowPicker(false);
     revealExercise(entry.id);
+  };
+
+  const handleSaveAsSession = async (e) => {
+    e.preventDefault();
+    const name = sessionName?.trim();
+    if (!name) return;
+    const id = await saveWorkoutAsRoutine?.(name);
+    if (id) {
+      setSavedAs(name);
+      setSessionName(null);
+    }
   };
 
   const handleCreate = async (fields) => {
@@ -702,6 +750,58 @@ export default function WorkoutActive({
         </button>
       )}
 
+      {/* A workout built from scratch can be kept as a session: these
+          exercises, in this order, ready to start next time. */}
+      {!currentWorkout.routineId && currentWorkout.exercises.length > 0 && (
+        sessionName === null ? (
+          <button type="button" className="btn btn-secondary btn-block" onClick={() => setSessionName('')}>
+            <BookmarkPlus size={16} /> Save as session
+          </button>
+        ) : (
+          <form className="card form-card" onSubmit={handleSaveAsSession}>
+            <div className="form-group">
+              <label htmlFor="save-session-name">Save as session</label>
+              <div className="inline-form">
+                <input
+                  id="save-session-name"
+                  className="form-input"
+                  placeholder="Name, e.g. Pull"
+                  value={sessionName}
+                  onChange={(e) => setSessionName(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Escape') setSessionName(null); }}
+                  enterKeyHint="done"
+                  autoComplete="off"
+                  autoFocus
+                />
+                <button type="submit" className="btn btn-primary" disabled={!sessionName.trim()}>
+                  Save
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn is-quiet"
+                  onClick={() => setSessionName(null)}
+                  aria-label="Cancel"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <span className="field-note">
+                Keeps these {currentWorkout.exercises.length} exercise{currentWorkout.exercises.length === 1 ? '' : 's'} in
+                this order, so you can start it from the Workout tab. Today&apos;s
+                workout is logged under it too.
+              </span>
+            </div>
+          </form>
+        )
+      )}
+
+      {savedAs && currentWorkout.routineName === savedAs && (
+        <p className="text-xs text-center" role="status" style={{ margin: 0 }}>
+          <Check size={13} strokeWidth={2.5} aria-hidden="true" /> Saved as “{savedAs}”. Edit it any
+          time in Settings → Sessions.
+        </p>
+      )}
+
       {/* Floating Rest Timer countdown panel */}
       {restEndTime && (
         <RestPanel
@@ -760,7 +860,9 @@ export default function WorkoutActive({
       {showReorder && (
         <ReorderSheet
           title="Today's order"
-          subtitle="Only changes this workout — your saved session stays as it is."
+          subtitle={currentWorkout.routineId
+            ? 'Only changes this workout — your saved session stays as it is.'
+            : undefined}
           items={currentWorkout.exercises.map((ex) => {
             const ticked = ex.sets.filter((s) => s.completed).length;
             return { id: ex.exerciseId, name: ex.name, meta: `${ticked} of ${ex.sets.length} sets logged` };
